@@ -367,6 +367,10 @@ public:
             const AudioDeviceTypeAddrVector& devices) = 0;
     virtual status_t removeUserIdDeviceAffinities(int userId) = 0;
 
+    // Keeps the media playback of these UIDs on the built-in speaker while a Bluetooth media
+    // output is connected. An empty list turns this off.
+    virtual status_t setSpeakerPinnedUids(const std::vector<uid_t>& uids) = 0;
+
     virtual status_t startAudioSource(const struct audio_port_config *source,
                                       const audio_attributes_t *attributes,
                                       audio_port_handle_t *portId,

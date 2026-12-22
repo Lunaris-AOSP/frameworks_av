@@ -36,6 +36,7 @@
 #include <set>
 #include <type_traits>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <Serializer.h>
@@ -1254,7 +1255,8 @@ audio_io_handle_t AudioPolicyManager::getOutput(audio_stream_type_t stream)
 
     std::set<audio_io_handle_t> outputs = getOutputsForDevices(devices, mOutputs);
     audio_output_flags_t flags = AUDIO_OUTPUT_FLAG_NONE;
-    if (stream == AUDIO_STREAM_MUSIC && mConfig->useDeepBufferForMedia()) {
+    if (stream == AUDIO_STREAM_MUSIC && mConfig->useDeepBufferForMedia()
+            && getSeparateSoundSpeaker() == nullptr) {
         flags = AUDIO_OUTPUT_FLAG_DEEP_BUFFER;
     }
     const audio_io_handle_t output = selectOutput(outputs, flags);
@@ -1421,7 +1423,14 @@ status_t AudioPolicyManager::getOutputForAttrInt(
     }
     // explicit routing managed by getDeviceForStrategy in APM is now handled by engine
     // in order to let the choice of the order to future vendor engine
-    outputDevices = mEngine->getOutputDevicesForAttributes(*resultAttr, requestedDevice, false);
+    if (requestedDevice == nullptr && *stream == AUDIO_STREAM_MUSIC
+            && getSeparateSoundSpeaker() != nullptr) {
+        outputDevices = mEngine->getDevicesForProductStrategy(
+                mEngine->getProductStrategyForAttributes(*resultAttr));
+    } else {
+        outputDevices = mEngine->getOutputDevicesForAttributes(
+                *resultAttr, requestedDevice, false);
+    }
 
     if ((resultAttr->flags & AUDIO_FLAG_HW_AV_SYNC) != 0) {
         *flags = (audio_output_flags_t)(*flags | AUDIO_OUTPUT_FLAG_HW_AV_SYNC);
@@ -1578,6 +1587,24 @@ status_t AudioPolicyManager::getOutputForAttr(const audio_attributes_t *attr,
     for (auto deviceId : *selectedDeviceIds) {
         if (mAvailableOutputDevices.getDeviceFromId(deviceId) != nullptr) {
             sanitizedRequestedPortIds.push_back(deviceId);
+        }
+    }
+
+    if (const auto speaker = getSeparateSoundSpeaker(); speaker != nullptr) {
+        const audio_stream_type_t requestedStream =
+                attr != nullptr ? mEngine->getStreamTypeForAttributes(*attr) : *stream;
+        if (requestedStream == AUDIO_STREAM_MUSIC) {
+            // An output is routed as a whole, so pinned apps get the deep buffer output for
+            // themselves and everyone else is kept off it. See also getOutputForDevices().
+            if (mSpeakerPinnedUids.count(uid) != 0) {
+                sanitizedRequestedPortIds = {speaker->getId()};
+                if ((*flags & (AUDIO_OUTPUT_FLAG_DIRECT | AUDIO_OUTPUT_FLAG_COMPRESS_OFFLOAD |
+                        AUDIO_OUTPUT_FLAG_HW_AV_SYNC | AUDIO_OUTPUT_FLAG_MMAP_NOIRQ)) == 0) {
+                    *flags = AUDIO_OUTPUT_FLAG_DEEP_BUFFER;
+                }
+            } else {
+                *flags = (audio_output_flags_t)(*flags & ~AUDIO_OUTPUT_FLAG_DEEP_BUFFER);
+            }
         }
     }
     *selectedDeviceIds = sanitizedRequestedPortIds;
@@ -1799,6 +1826,7 @@ audio_io_handle_t AudioPolicyManager::getOutputForDevices(
         *flags = (audio_output_flags_t)(*flags &~AUDIO_OUTPUT_FLAG_DEEP_BUFFER);
     } else if (/* stream == AUDIO_STREAM_MUSIC && */
             *flags == AUDIO_OUTPUT_FLAG_NONE && mConfig->useDeepBufferForMedia()
+            && getSeparateSoundSpeaker() == nullptr
             && audio_channel_count_from_out_mask(config->channel_mask) == 2
             && config->sample_rate <= SAMPLE_RATE_HZ_MAX) {
         // use DEEP_BUFFER as default output for music stream type
@@ -1829,7 +1857,11 @@ audio_io_handle_t AudioPolicyManager::getOutputForDevices(
     // was specified and offload or direct playback is not explicitly requested, and there is no
     // haptic channel included in playback
     *isSpatialized = false;
-    if (mSpatializerOutput != nullptr &&
+    // With separate app sound, only the pinned apps still have the deep buffer flag here. The
+    // spatializer output may support the speaker too, but it follows the Bluetooth device.
+    const bool isSpeakerPinned = (*flags & AUDIO_OUTPUT_FLAG_DEEP_BUFFER) != 0
+            && stream == AUDIO_STREAM_MUSIC && getSeparateSoundSpeaker() != nullptr;
+    if (mSpatializerOutput != nullptr && !isSpeakerPinned &&
         canBeSpatializedInt(attr, config, devices.toTypeAddrVector()) &&
         prefMixerConfigInfo == nullptr &&
         ((*flags & (AUDIO_OUTPUT_FLAG_COMPRESS_OFFLOAD | AUDIO_OUTPUT_FLAG_DIRECT)) == 0) &&
@@ -1906,6 +1938,18 @@ audio_io_handle_t AudioPolicyManager::getOutputForDevices(
                      it = outputs.erase(it);
                 } else {
                     ++it;
+                }
+            }
+            // With separate app sound, the deep buffer output is reserved for the pinned apps.
+            // selectOutput() could still pick it for its bit depth, so remove it here.
+            if ((*flags & AUDIO_OUTPUT_FLAG_DEEP_BUFFER) == 0
+                    && getSeparateSoundSpeaker() != nullptr) {
+                for (auto it = outputs.begin(); it != outputs.end() && outputs.size() > 1;) {
+                    if ((mOutputs.valueFor(*it)->mFlags & AUDIO_OUTPUT_FLAG_DEEP_BUFFER) != 0) {
+                        it = outputs.erase(it);
+                    } else {
+                        ++it;
+                    }
                 }
             }
             output = selectOutput(
@@ -4052,6 +4096,10 @@ audio_io_handle_t AudioPolicyManager::selectOutputForMusicEffects()
         return AUDIO_IO_HANDLE_NONE;
     }
 
+    const sp<DeviceDescriptor> separateSoundSpeaker = getSeparateSoundSpeaker();
+    const bool skipSpeakerPinned =
+            separateSoundSpeaker != nullptr && !devices.contains(separateSoundSpeaker);
+
     audio_io_handle_t output = AUDIO_IO_HANDLE_NONE;
     bool activeOnly = true;
 
@@ -4064,6 +4112,9 @@ audio_io_handle_t AudioPolicyManager::selectOutputForMusicEffects()
         for (audio_io_handle_t outputLoop : outputs) {
             sp<SwAudioOutputDescriptor> desc = mOutputs.valueFor(outputLoop);
             if (activeOnly && !desc->isActive(toVolumeSource(AUDIO_STREAM_MUSIC))) {
+                continue;
+            }
+            if (skipSpeakerPinned && hasSpeakerPinnedClient(desc)) {
                 continue;
             }
             ALOGV("selectOutputForMusicEffects activeOnly %d output %d flags 0x%08x",
@@ -4528,6 +4579,64 @@ std::vector<sp<SwAudioOutputDescriptor>> AudioPolicyManager::getSoftwareOutputsF
     return outputs;
 }
 
+sp<DeviceDescriptor> AudioPolicyManager::getSeparateSoundSpeaker() const {
+    if (mSpeakerPinnedUids.empty()) {
+        return nullptr;
+    }
+    // Do not ask the engine for the media device: it reports the speaker as soon as a pinned app
+    // is the only one playing.
+    if (mAvailableOutputDevices.getDevicesFromTypes(getAudioDeviceOutAllA2dpSet()).isEmpty()
+            && mAvailableOutputDevices.getDevicesFromTypes(
+                    getAudioDeviceOutAllBleSet()).isEmpty()) {
+        return nullptr;
+    }
+    return mAvailableOutputDevices.getDevice(
+            AUDIO_DEVICE_OUT_SPEAKER, String8(""), AUDIO_FORMAT_DEFAULT);
+}
+
+bool AudioPolicyManager::isSpeakerPinnedClient(const sp<TrackClientDescriptor>& client) const {
+    return client->stream() == AUDIO_STREAM_MUSIC
+            && mSpeakerPinnedUids.count(client->uid()) != 0
+            && getSeparateSoundSpeaker() != nullptr;
+}
+
+bool AudioPolicyManager::hasSpeakerPinnedClient(
+        const sp<SwAudioOutputDescriptor>& outputDesc) const {
+    const auto clients = outputDesc->clientsList(true /*activeOnly*/);
+    return std::any_of(clients.begin(), clients.end(), [this](const auto& client) {
+        return isSpeakerPinnedClient(client);
+    });
+}
+
+status_t AudioPolicyManager::setSpeakerPinnedUids(const std::vector<uid_t>& uids) {
+    std::set<uid_t> newUids(uids.begin(), uids.end());
+    if (newUids == mSpeakerPinnedUids) {
+        return NO_ERROR;
+    }
+    const std::set<uid_t> oldUids = std::exchange(mSpeakerPinnedUids, std::move(newUids));
+    ALOGI("%s %zu uids", __func__, mSpeakerPinnedUids.size());
+
+    // Have the affected tracks recreated so that they select their output again: those of apps
+    // that are or were pinned, and those of other apps on the output that is now reserved.
+    PortHandleVector clientsToInvalidate;
+    for (size_t i = 0; i < mOutputs.size(); i++) {
+        const sp<SwAudioOutputDescriptor> desc = mOutputs.valueAt(i);
+        const bool reserved = !mSpeakerPinnedUids.empty()
+                && (desc->mFlags & AUDIO_OUTPUT_FLAG_DEEP_BUFFER) != 0;
+        for (const auto& client : desc->clientsList()) {
+            if (client->stream() == AUDIO_STREAM_MUSIC
+                    && (reserved || oldUids.count(client->uid()) != 0
+                            || mSpeakerPinnedUids.count(client->uid()) != 0)) {
+                clientsToInvalidate.push_back(client->portId());
+            }
+        }
+    }
+    if (!clientsToInvalidate.empty()) {
+        mpClientInterface->invalidateTracks(clientsToInvalidate);
+    }
+    return NO_ERROR;
+}
+
 status_t AudioPolicyManager::setUidDeviceAffinities(uid_t uid,
         const AudioDeviceTypeAddrVector& devices) {
     ALOGV("%s() uid=%d num devices %zu", __FUNCTION__, uid, devices.size());
@@ -4874,6 +4983,12 @@ void AudioPolicyManager::dump(String8 *dst) const
     dst->appendFormat(" TTS output %savailable\n", mTtsOutputAvailable ? "" : "not ");
     dst->appendFormat(" Master mono: %s\n", mMasterMono ? "on" : "off");
     dst->appendFormat(" Communication Strategy id: %d\n", mCommunnicationStrategy);
+    dst->appendFormat(" Speaker pinned uids (%s):",
+            getSeparateSoundSpeaker() != nullptr ? "active" : "inactive");
+    for (const uid_t uid : mSpeakerPinnedUids) {
+        dst->appendFormat(" %d", uid);
+    }
+    dst->append("\n");
     dst->appendFormat(" Config source: %s\n", mConfig->getSource().c_str());
 
     dst->append("\n");
@@ -6089,7 +6204,7 @@ void AudioPolicyManager::checkStrategyRoute(product_strategy_t ps, audio_io_hand
             continue;
         }
         sp<SwAudioOutputDescriptor> outputDesc = mOutputs.valueAt(j);
-        if (!outputDesc->isStrategyActive(ps)) {
+        if (!outputDesc->isStrategyActive(ps) || hasSpeakerPinnedClient(outputDesc)) {
             continue;
         }
         // If the default device for this strategy is on another output mix,
@@ -6715,6 +6830,9 @@ void AudioPolicyManager::checkVirtualizerClientRoutes() {
     for (size_t i = 0; i < mOutputs.size(); i++) {
         const sp<SwAudioOutputDescriptor>& desc = mOutputs[i];
         for (const sp<TrackClientDescriptor>& client : desc->getClientIterable()) {
+            if (isSpeakerPinnedClient(client)) {
+                continue;
+            }
             audio_attributes_t attr = client->attributes();
             DeviceVector devices = mEngine->getOutputDevicesForAttributes(attr, nullptr, false);
             AudioDeviceTypeAddrVector devicesTypeAddress = devices.toTypeAddrVector();
@@ -8402,15 +8520,18 @@ void AudioPolicyManager::checkSpatializedClientsReroute(
         const sp<SwAudioOutputDescriptor>& outputDesc, const DeviceVector &devices) {
     PortHandleVector clientsToInvalidate;
     for (auto client : outputDesc->clientsList()) {
-        if (client->isInvalid()) {
+        if (client->isInvalid() || isSpeakerPinnedClient(client)) {
             continue;
         }
         audio_attributes_t attr = client->attributes();
         audio_config_base_t clientConfig = client->config();
         audio_config_t config = audio_config_initializer(&clientConfig);
         AudioDeviceTypeAddrVector devicesTypeAddress = devices.toTypeAddrVector();
-        if (client->isSpatialized() !=
-                canBeSpatializedInt(&attr, &config, devicesTypeAddress)) {
+        // Without a spatializer output, getOutputForDevices() would not spatialize the client.
+        // Invalidating it anyway can loop, as restarting it may force the routing again.
+        const bool shouldBeSpatialized = mSpatializerOutput != nullptr
+                && canBeSpatializedInt(&attr, &config, devicesTypeAddress);
+        if (client->isSpatialized() != shouldBeSpatialized) {
             clientsToInvalidate.push_back(client->portId());
         }
     }

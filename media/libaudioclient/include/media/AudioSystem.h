@@ -594,6 +594,7 @@ public:
     static status_t setActiveAssistantServicesUids(const std::vector<uid_t>& activeUids);
 
     static status_t setA11yServicesUids(const std::vector<uid_t>& uids);
+    static status_t setSpeakerPinnedUids(const std::vector<uid_t>& uids);
     static status_t setCurrentImeUid(uid_t uid);
 
     static bool     isHapticPlaybackSupported();

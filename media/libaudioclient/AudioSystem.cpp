@@ -2408,6 +2408,15 @@ status_t AudioSystem::setAssistantServicesUids(const std::vector<uid_t>& uids) {
     return statusTFromBinderStatus(aps->setAssistantServicesUids(uidsAidl));
 }
 
+status_t AudioSystem::setSpeakerPinnedUids(const std::vector<uid_t>& uids) {
+    const sp<IAudioPolicyService> aps = get_audio_policy_service();
+    if (aps == nullptr) return AudioPolicyServiceTraits::getError();
+
+    std::vector<int32_t> uidsAidl = VALUE_OR_RETURN_STATUS(
+                convertContainer<std::vector<int32_t>>(uids, legacy2aidl_uid_t_int32_t));
+    return statusTFromBinderStatus(aps->setSpeakerPinnedUids(uidsAidl));
+}
+
 status_t AudioSystem::setActiveAssistantServicesUids(const std::vector<uid_t>& activeUids) {
     const sp<IAudioPolicyService> aps = get_audio_policy_service();
     if (aps == nullptr) return AudioPolicyServiceTraits::getError();
