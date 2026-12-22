@@ -2428,6 +2428,22 @@ Status AudioPolicyService::setAssistantServicesUids(const std::vector<int32_t>& 
     return Status::ok();
 }
 
+Status AudioPolicyService::setSpeakerPinnedUids(const std::vector<int32_t>& uidsAidl)
+{
+    std::vector<uid_t> uids;
+    RETURN_IF_BINDER_ERROR(convertInt32VectorToUidVectorWithLimit(uidsAidl, uids));
+
+    audio_utils::lock_guard _l(mMutex);
+    if (!CHECK_PERM(MODIFY_AUDIO_ROUTING, IPCThreadState::self()->getCallingUid())) {
+        return binderStatusFromStatusT(PERMISSION_DENIED);
+    }
+    if (mAudioPolicyManager == NULL) {
+        return binderStatusFromStatusT(NO_INIT);
+    }
+    AutoCallerClear acc;
+    return binderStatusFromStatusT(mAudioPolicyManager->setSpeakerPinnedUids(uids));
+}
+
 Status AudioPolicyService::setActiveAssistantServicesUids(
         const std::vector<int32_t>& activeUidsAidl) {
     std::vector<uid_t> activeUids;

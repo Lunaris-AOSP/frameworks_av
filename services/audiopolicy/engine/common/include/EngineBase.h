@@ -235,13 +235,6 @@ protected:
         // set devices information for the given strategy.
     }
 
-    /**
-     * Get devices that will be used for the given product strategy.
-     *
-     * @param strategy the strategy to query
-     */
-    virtual DeviceVector getDevicesForProductStrategy(product_strategy_t strategy) const = 0;
-
     sp<DeviceDescriptor> getInputDeviceForEchoRef(const audio_attributes_t &attr,
             const DeviceVector &availableInputDevices) const;
 

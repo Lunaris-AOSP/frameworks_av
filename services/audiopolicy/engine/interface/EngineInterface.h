@@ -472,6 +472,13 @@ public:
     virtual DeviceVector getActiveMediaDevices(const DeviceVector& availableDevices) const = 0;
 
     /**
+     * Get devices that will be used for the given product strategy.
+     *
+     * @param strategy the strategy to query
+     */
+    virtual DeviceVector getDevicesForProductStrategy(product_strategy_t strategy) const = 0;
+
+    /**
      * @brief initializeDeviceSelectionCache. Device selection for AudioAttribute / Streams is
      * cached in the engine in order to speed up process when the audio system is stable. When the
      * audio system is initializing, not all audio devices information will be available. In that

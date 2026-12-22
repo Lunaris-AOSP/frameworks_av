@@ -374,6 +374,7 @@ public:
         virtual status_t setUserIdDeviceAffinities(int userId,
                 const AudioDeviceTypeAddrVector& devices);
         virtual status_t removeUserIdDeviceAffinities(int userId);
+        status_t setSpeakerPinnedUids(const std::vector<uid_t>& uids) override;
 
         virtual status_t setDevicesRoleForStrategy(product_strategy_t strategy,
                                                    device_role_t role,
@@ -1117,6 +1118,17 @@ protected:
         std::unordered_set<audio_format_t> mManualSurroundFormats;
 
         std::unordered_map<uid_t, audio_flags_mask_t> mAllowedCapturePolicies;
+
+        // UIDs whose media playback stays on the speaker while others play to Bluetooth.
+        std::set<uid_t> mSpeakerPinnedUids;
+
+        // Returns the speaker if separate app sound currently applies, nullptr otherwise.
+        sp<DeviceDescriptor> getSeparateSoundSpeaker() const;
+
+        // True if separate app sound currently keeps this client on the speaker. Such clients
+        // are never spatialized.
+        bool isSpeakerPinnedClient(const sp<TrackClientDescriptor>& client) const;
+        bool hasSpeakerPinnedClient(const sp<SwAudioOutputDescriptor>& outputDesc) const;
 
         // The map of device descriptor and formats reported by the device.
         std::map<wp<DeviceDescriptor>, FormatVector> mReportedFormatsMap;

@@ -152,6 +152,7 @@ BINDER_METHOD_ENTRY(setSurroundFormatEnabled) \
 BINDER_METHOD_ENTRY(setAssistantServicesUids) \
 BINDER_METHOD_ENTRY(setActiveAssistantServicesUids) \
 BINDER_METHOD_ENTRY(setA11yServicesUids) \
+BINDER_METHOD_ENTRY(setSpeakerPinnedUids) \
 BINDER_METHOD_ENTRY(setCurrentImeUid) \
 BINDER_METHOD_ENTRY(isHapticPlaybackSupported) \
 BINDER_METHOD_ENTRY(isUltrasoundSupported) \
@@ -1404,6 +1405,7 @@ status_t AudioPolicyService::onTransact(
         case TRANSACTION_setAssistantServicesUids:
         case TRANSACTION_setActiveAssistantServicesUids:
         case TRANSACTION_setA11yServicesUids:
+        case TRANSACTION_setSpeakerPinnedUids:
         case TRANSACTION_setUidDeviceAffinities:
         case TRANSACTION_removeUidDeviceAffinities:
         case TRANSACTION_setUserIdDeviceAffinities:
