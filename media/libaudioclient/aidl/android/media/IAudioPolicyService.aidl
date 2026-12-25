@@ -345,6 +345,12 @@ interface IAudioPolicyService {
 
     void setA11yServicesUids(in int[] /* uid_t[] */ uids);
 
+    /**
+     * Keeps the media playback of the given UIDs on the built-in speaker while other apps play to
+     * a Bluetooth output. An empty list turns this off.
+     */
+    void setSpeakerPinnedUids(in int[] /* uid_t[] */ uids);
+
     void setCurrentImeUid(int /* uid_t */ uid);
 
     boolean isHapticPlaybackSupported();
